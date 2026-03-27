@@ -1,0 +1,255 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>身份证识别 - 稳定版</title>
+    <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+    <style>
+        :root { --primary: #0284c7; --bg: #f8fafc; --border: #e2e8f0; }
+        body { font-family: -apple-system, system-ui, sans-serif; background: var(--bg); padding: 10px; color: #1e293b; margin: 0; }
+        .container { max-width: 1200px; margin: 0 auto; background: #fff; padding: 15px; border-radius: 8px; box-shadow: 0 1px 3px rgba(0,0,0,0.1); }
+        
+        /* 彻底重构提示板块：改用更稳定的流式布局 */
+        .guide-card { background: #f0f9ff; padding: 16px; border-radius: 8px; margin-bottom: 15px; border: 1px solid #bae6fd; }
+        .guide-card h3 { margin: 0 0 12px 0; font-size: 15px; color: #0369a1; }
+        
+        .guide-card .steps { 
+            display: flex; 
+            flex-wrap: wrap; /* 宽度不够时自动换行，不挤压 */
+            gap: 15px;
+        }
+        .guide-card .step { 
+            flex: 1 1 240px; /* 每个步骤最少占用240px，不会被挤成一列 */
+            display: flex; 
+            align-items: flex-start;
+            font-size: 13px; 
+            color: #075985; 
+            line-height: 1.6;
+            min-width: 240px; /* 强制保底宽度 */
+        }
+        .guide-card .step b { 
+            flex: 0 0 20px; /* 锁死圆圈宽度 */
+            height: 20px;
+            background: #0369a1; 
+            color: #fff; 
+            border-radius: 50%; 
+            display: inline-flex; 
+            align-items: center; 
+            justify-content: center; 
+            margin-right: 8px; 
+            font-size: 11px;
+            margin-top: 2px;
+        }
+        /* 防止中文在窄容器内乱换行 */
+        .guide-card .step span {
+            word-break: keep-all; 
+            white-space: normal;
+        }
+
+        #drop-zone {
+            border: 2px dashed #94a3b8; border-radius: 6px; padding: 25px; text-align: center;
+            color: #64748b; background: #fff; cursor: pointer; margin-bottom: 12px;
+        }
+        #drop-zone:hover { border-color: var(--primary); background: #f1f5f9; color: var(--primary); }
+        
+        .status { font-size: 13px; color: var(--primary); margin-bottom: 8px; font-weight: bold; height: 18px; }
+        
+        .controls { display: flex; gap: 8px; margin-bottom: 12px; align-items: center; }
+        .controls input { flex: 1; padding: 10px; border: 1px solid #cbd5e1; border-radius: 4px; font-size: 13px; }
+        
+        button { padding: 10px 16px; border: none; border-radius: 4px; cursor: pointer; font-weight: 600; font-size: 13px; white-space: nowrap; }
+        .btn-add { background: #fff; color: #475569; border: 1px solid #cbd5e1; }
+        .btn-download { background: var(--primary); color: #fff; }
+
+        /* 表格紧凑化：防止横向滚动 */
+        .table-wrapper { width: 100%; border: 1px solid var(--border); border-radius: 4px; }
+        table { width: 100%; border-collapse: collapse; table-layout: fixed; background: #fff; }
+        th { background: #f8fafc; color: #64748b; font-size: 12px; padding: 10px 4px; border-bottom: 2px solid var(--border); text-align: left; }
+        td { padding: 8px 4px; border-bottom: 1px solid var(--border); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        
+        .col-idx { width: 35px; }
+        .col-name { width: 85px; }
+        .col-sex { width: 45px; }
+        .col-id { width: 175px; }
+        .col-age { width: 45px; }
+        .col-phone { width: 115px; }
+        .col-status { width: 90px; }
+        .col-note { width: auto; }
+        .col-opt { width: 60px; text-align: center; }
+
+        .badge { padding: 2px 4px; border-radius: 3px; font-size: 11px; }
+        .badge-fail { background: #fff1f2; color: #e11d48; border: 1px solid #fecdd3; }
+        .badge-success { background: #f0fdf4; color: #16a34a; border: 1px solid #bbf7d0; }
+        
+        [contenteditable="true"] { background: #fcfcfc; border-bottom: 1px dashed #ccc; outline: none; }
+        .del-btn { color: #dc2626; background: none; border: 1px solid #fecdd3; padding: 2px 5px; border-radius: 3px; cursor: pointer; }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <div class="guide-card">
+        <h3>💡 快速使用指南</h3>
+        <div class="steps">
+            <div class="step"><b>1</b><span>上传或拖入照片，支持多张识别。</span></div>
+            <div class="step"><b>2</b><span>点击表格中的姓名或号码可直接修正。</span></div>
+            <div class="step"><b>3</b><span>输入大标题，导出后会自动合并居中。</span></div>
+            <div class="step"><b>4</b><span>点击导出 Excel，生成完整统计报表。</span></div>
+        </div>
+    </div>
+
+    <div id="drop-zone" onclick="document.getElementById('fileInput').click()">
+        📸 点击选择照片 或 将身份证图片拖拽到此处
+    </div>
+    <input type="file" id="fileInput" hidden multiple accept="image/*" />
+    
+    <div id="status" class="status">准备就绪</div>
+
+    <div class="controls">
+        <input type="text" id="titleInput" placeholder="请输入表格大标题（如：2020年巴马双飞6日）" value="" />
+        <button class="btn-add" onclick="addNewRow()">＋ 加行</button>
+        <button class="btn-download" onclick="exportToExcel()">🚀 导出 Excel</button>
+    </div>
+
+    <div class="table-wrapper">
+        <table>
+            <thead>
+                <tr>
+                    <th class="col-idx">序号</th>
+                    <th class="col-name">姓名</th>
+                    <th class="col-sex">性别</th>
+                    <th class="col-id">身份证号</th>
+                    <th class="col-age">年龄</th>
+                    <th class="col-phone">手机号码</th>
+                    <th class="col-status">状态</th>
+                    <th class="col-note">备注</th>
+                    <th class="col-opt">操作</th>
+                </tr>
+            </thead>
+            <tbody id="tableBody"></tbody>
+        </table>
+    </div>
+</div>
+
+<script>
+    const tableBody = document.getElementById("tableBody");
+    const status = document.getElementById("status");
+    let worker = null;
+
+    const SURNAMES = "王李张刘陈杨黄吴赵周徐孙马朱胡林郭何高郑梁谢宋唐许韩冯邓曹彭曾萧田董潘袁于蒋蔡余杜叶程苏魏吕丁任沈姚卢姜崔钟谭陆汪范金石廖贾夏韦傅方白邹孟熊秦邱江尹薛闫段雷侯龙史陶黎贺顾毛郝龚邵万钱严覃武戴莫孔向汤".split("");
+
+    async function initWorker() {
+        if (!worker) {
+            status.innerText = "⏳ 引擎启动中...";
+            worker = await Tesseract.createWorker("chi_sim+eng");
+            status.innerText = "✅ 准备就绪";
+        }
+        return worker;
+    }
+
+    async function handleFiles(files) {
+        const ocr = await initWorker();
+        for (let i = 0; i < files.length; i++) {
+            status.innerText = `⏳ 识别中 (${i + 1}/${files.length})...`;
+            try {
+                const imgData = await preprocess(files[i]);
+                const { data } = await ocr.recognize(imgData);
+                const res = parseID(data);
+                addTableRow(res);
+            } catch (e) { addTableRow({name:"识别失败", id:"", age:"", sex:""}); }
+        }
+        status.innerText = "✨ 任务完成";
+    }
+
+    async function preprocess(file) {
+        return new Promise(res => {
+            const r = new FileReader();
+            r.onload = e => {
+                const img = new Image();
+                img.onload = () => {
+                    const cvs = document.createElement("canvas");
+                    const ctx = cvs.getContext("2d");
+                    cvs.width = img.width * 2; cvs.height = img.height * 2;
+                    ctx.filter = "grayscale(1) contrast(1.7) brightness(1.1)";
+                    ctx.drawImage(img, 0, 0, cvs.width, cvs.height);
+                    res(cvs.toDataURL("image/png"));
+                };
+                img.src = e.target.result;
+            };
+            r.readAsDataURL(file);
+        });
+    }
+
+    function parseID(ocr) {
+        const lines = ocr.lines.map(l => l.text.replace(/\s+/g, ""));
+        const idM = ocr.text.replace(/\s+/g, "").match(/\d{17}[\dX]/);
+        const id = idM ? idM[0] : "";
+        let name = "";
+        for (let l of lines) {
+            let m = l.match(/(姓名|姓各|姓|名)[:：]?([\u4e00-\u9fa5]{2,4})/);
+            if (m) { name = m[2]; break; }
+        }
+        if (!name) {
+            for (let i = 0; i < Math.min(lines.length, 2); i++) {
+                let s = lines[i].replace(/[^\u4e00-\u9fa5]/g, "");
+                if (s.length >= 2 && s.length <= 4 && SURNAMES.includes(s[0])) {
+                    if (!/性别|民族|住址|号码/.test(s)) { name = s; break; }
+                }
+            }
+        }
+        let age = "", sex = "";
+        if (id.length === 18) {
+            age = new Date().getFullYear() - parseInt(id.substring(6, 10));
+            sex = parseInt(id.charAt(16)) % 2 === 0 ? "女" : "男";
+        }
+        return { name: name || "未识别", id, age, sex };
+    }
+
+    function addTableRow(res) {
+        const tr = document.createElement("tr");
+        const ok = res.name !== "未识别" && res.id !== "";
+        tr.innerHTML = `
+            <td>${tableBody.rows.length + 1}</td>
+            <td contenteditable="true">${res.name}</td>
+            <td contenteditable="true">${res.sex}</td>
+            <td contenteditable="true">${res.id}</td>
+            <td contenteditable="true">${res.age}</td>
+            <td contenteditable="true"></td>
+            <td>${ok ? '<span class="badge badge-success">自动</span>' : '<span class="badge badge-fail">修正</span>'}</td>
+            <td contenteditable="true"></td>
+            <td class="col-opt"><button class="del-btn" onclick="this.closest('tr').remove();reIndex();">删除</button></td>
+        `;
+        tableBody.appendChild(tr);
+    }
+
+    function addNewRow() { addTableRow({name:"", sex:"", id:"", age:""}); }
+    function reIndex() { Array.from(tableBody.rows).forEach((r, i) => r.cells[0].innerText = i + 1); }
+
+    function exportToExcel() {
+        const rows = tableBody.querySelectorAll("tr");
+        if (rows.length === 0) return alert("无数据导出");
+        const title = document.getElementById("titleInput").value || "身份证提取汇总表";
+        const header = ["序号", "姓名", "性别", "身份证号", "年龄", "手机号码", "备注"];
+        const exportData = [[title], header];
+        rows.forEach(tr => {
+            const tds = tr.cells;
+            exportData.push([tds[0].innerText, tds[1].innerText, tds[2].innerText, tds[3].innerText, tds[4].innerText, tds[5].innerText, tds[7].innerText]);
+        });
+        const ws = XLSX.utils.aoa_to_sheet(exportData);
+        ws["!merges"] = [{ s: { r: 0, c: 0 }, e: { r: 0, c: 6 } }];
+        ws["!cols"] = [{ wch: 5 }, { wch: 10 }, { wch: 6 }, { wch: 22 }, { wch: 6 }, { wch: 16 }, { wch: 25 }];
+        const wb = XLSX.utils.book_new();
+        XLSX.utils.book_append_sheet(wb, ws, "数据");
+        XLSX.writeFile(wb, `${title}.xlsx`);
+    }
+
+    const dz = document.getElementById("drop-zone");
+    dz.ondragover = e => { e.preventDefault(); dz.style.border = "2px dashed #0284c7"; };
+    dz.ondragleave = () => dz.style.border = "2px dashed #94a3b8";
+    dz.ondrop = e => { e.preventDefault(); handleFiles(e.dataTransfer.files); };
+    document.getElementById("fileInput").onchange = e => handleFiles(e.target.files);
+</script>
+</body>
+</html>
